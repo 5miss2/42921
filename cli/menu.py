@@ -117,12 +117,20 @@ class CarpoolCLI:
         
         name = self.get_input("请输入姓名: ")
         phone = self.get_input("请输入手机号: ")
+        id_number = self.get_input("请输入身份证号(可选，直接回车跳过): ", required=False)
         
         existing = self.user_service.get_user_by_phone(phone)
         if existing:
             print("该手机号已被注册，请直接登录。")
             input("按回车继续...")
             return
+        
+        if id_number:
+            existing_id = self.user_service.get_user_by_id_number(id_number)
+            if existing_id:
+                print("该身份证号已被注册，请使用其他身份证号或直接登录。")
+                input("按回车继续...")
+                return
         
         print("\n请选择用户角色:")
         print("  1. 乘客")
@@ -131,7 +139,7 @@ class CarpoolCLI:
         role_choice = self.get_input("请选择: ")
         role = UserRole.DRIVER if role_choice == "2" else UserRole.PASSENGER
         
-        user = self.user_service.register_user(name, phone, role)
+        user = self.user_service.register_user(name, phone, id_number, role)
         print(f"注册成功！您的用户ID: {user.user_id}")
         self.current_user = user
         input("按回车继续...")
@@ -266,48 +274,79 @@ class CarpoolCLI:
         input("\n按回车继续...")
     
     def driver_manage_bookings(self):
-        self.clear_screen()
-        self.print_header("管理预约请求")
-        
-        bookings = self.booking_service.get_pending_bookings_by_driver(self.current_user.user_id)
-        
-        if not bookings:
-            print("暂无待处理的预约请求。")
-            input("按回车继续...")
-            return
-        
-        for i, booking in enumerate(bookings, 1):
-            passenger = self.user_service.get_user(booking.passenger_id)
-            route = self.route_service.get_route(booking.route_id)
-            print(f"\n预约 {i}:")
-            print(f"  预约ID: {booking.booking_id}")
-            print(f"  乘客: {passenger.name if passenger else '未知'}")
-            print(f"  路线: {route.start_location if route else '未知'} → {route.end_location if route else '未知'}")
-            print(f"  预约座位: {booking.seats}")
-            print(f"  总金额: {booking.total_amount}元")
-            print(f"  状态: {booking.status.value}")
-        
-        booking_idx = int(self.get_number("\n请选择要处理的预约 (输入0返回): ", min_value=0, max_value=len(bookings)))
-        
-        if booking_idx == 0:
-            return
-        
-        booking = bookings[booking_idx - 1]
-        print("\n  1. 确认预约")
-        print("  2. 拒绝预约")
-        action = self.get_input("请选择操作: ")
-        
-        if action == "1":
-            if self.booking_service.confirm_booking(booking.booking_id):
-                print("预约已确认！")
+        while True:
+            self.clear_screen()
+            self.print_header("管理预约")
+            
+            # 获取所有预约
+            all_bookings = []
+            routes = self.route_service.get_routes_by_driver(self.current_user.user_id)
+            for route in routes:
+                bookings = self.booking_service.get_bookings_by_route(route.route_id)
+                all_bookings.extend(bookings)
+            
+            if not all_bookings:
+                print("暂无预约记录。")
+                input("按回车继续...")
+                return
+            
+            # 显示所有预约
+            print(f"\n共有 {len(all_bookings)} 条预约记录:\n")
+            for i, booking in enumerate(all_bookings, 1):
+                passenger = self.user_service.get_user(booking.passenger_id)
+                route = self.route_service.get_route(booking.route_id)
+                status_text = f"[{booking.status.value}]"
+                print(f"\n预约 {i} {status_text}:")
+                print(f"  预约ID: {booking.booking_id}")
+                print(f"  乘客: {passenger.name if passenger else '未知'}")
+                print(f"  路线: {route.start_location if route else '未知'} → {route.end_location if route else '未知'}")
+                print(f"  预约座位: {booking.seats}")
+                print(f"  总金额: {booking.total_amount}元")
+            
+            booking_idx = int(self.get_number("\n请选择要处理的预约 (输入0返回): ", min_value=0, max_value=len(all_bookings)))
+            
+            if booking_idx == 0:
+                break
+            
+            booking = all_bookings[booking_idx - 1]
+            
+            # 根据预约状态显示不同的操作选项
+            print(f"\n当前预约状态: {booking.status.value}")
+            
+            if booking.status == BookingStatus.PENDING:
+                print("\n  1. 确认预约")
+                print("  2. 拒绝预约")
+                action = self.get_input("请选择操作: ")
+                
+                if action == "1":
+                    if self.booking_service.confirm_booking(booking.booking_id):
+                        print("预约已确认！")
+                    else:
+                        print("确认失败，座位可能不足。")
+                elif action == "2":
+                    reason = self.get_input("拒绝原因: ")
+                    if self.booking_service.reject_booking(booking.booking_id, reason):
+                        print("预约已拒绝。")
+            
+            elif booking.status == BookingStatus.CONFIRMED:
+                print("\n  1. 标记为完成(乘客已上车)")
+                print("  2. 标记为爽约(乘客未上车)")
+                action = self.get_input("请选择操作: ")
+                
+                if action == "1":
+                    if self.booking_service.mark_as_completed(booking.booking_id):
+                        print("预约已标记为完成！")
+                elif action == "2":
+                    reason = self.get_input("爽约原因(默认:乘客未按时上车): ", required=False)
+                    if not reason:
+                        reason = "乘客未按时上车"
+                    if self.booking_service.mark_as_no_show(booking.booking_id, reason):
+                        print("预约已标记为爽约！")
+            
             else:
-                print("确认失败，座位可能不足。")
-        elif action == "2":
-            reason = self.get_input("拒绝原因: ")
-            if self.booking_service.reject_booking(booking.booking_id, reason):
-                print("预约已拒绝。")
-        
-        input("按回车继续...")
+                print(f"该预约状态为{booking.status.value}，无需处理")
+            
+            input("\n按回车继续...")
     
     def driver_vehicle_management(self):
         while True:
@@ -368,6 +407,16 @@ class CarpoolCLI:
         self.clear_screen()
         self.print_header("搜索路线")
         
+        # 检查未履约记录
+        no_show_bookings = self.booking_service.check_no_show_bookings(self.current_user.user_id)
+        if no_show_bookings:
+            print(f"⚠️  警告: 您有 {len(no_show_bookings)} 条未履约记录")
+            print("未履约记录可能会影响您的预约权限和信用评分\n")
+            for i, booking in enumerate(no_show_bookings, 1):
+                route = self.route_service.get_route(booking.route_id)
+                print(f"{i}. {route.start_location if route else '未知'} → {route.end_location if route else '未知'} ({booking.completed_at})")
+            print()
+        
         start_location = self.get_input("出发地: ")
         end_location = self.get_input("目的地: ")
         departure_date = self.get_date("出发日期 (YYYY-MM-DD): ")
@@ -401,23 +450,31 @@ class CarpoolCLI:
         selected_route = routes[route_idx - 1][0]
         seats = int(self.get_number("预约座位数: ", min_value=1, max_value=selected_route.available_seats))
         
-        booking = self.booking_service.create_booking(
-            passenger_id=self.current_user.user_id,
-            route_id=selected_route.route_id,
-            seats=seats
-        )
-        
-        if booking:
-            print(f"\n预约成功！预约ID: {booking.booking_id}")
-            print(f"总金额: {booking.total_amount}元")
-        else:
-            print("预约失败。")
+        try:
+            booking = self.booking_service.create_booking(
+                passenger_id=self.current_user.user_id,
+                route_id=selected_route.route_id,
+                seats=seats
+            )
+            
+            if booking:
+                print(f"\n预约成功！预约ID: {booking.booking_id}")
+                print(f"总金额: {booking.total_amount}元")
+                print(f"状态: {booking.status.value}")
+            else:
+                print("预约失败。")
+        except ValueError as e:
+            print(f"\n预约失败: {e}")
         
         input("按回车继续...")
     
     def passenger_view_bookings(self):
         self.clear_screen()
         self.print_header("我的预约")
+        
+        # 显示统计信息
+        stats = self.booking_service.get_bookings_status_summary(self.current_user.user_id)
+        print(f"预约统计: 待确认 {stats['pending']} | 已确认 {stats['confirmed']} | 已完成 {stats['completed']} | 爽约 {stats['no_show']}\n")
         
         bookings = self.booking_service.get_bookings_by_passenger(self.current_user.user_id)
         
@@ -431,9 +488,15 @@ class CarpoolCLI:
             print(f"\n预约 {i}:")
             print(f"  预约ID: {booking.booking_id}")
             print(f"  路线: {route.start_location if route else '未知'} → {route.end_location if route else '未知'}")
+            if route:
+                print(f"  出发日期: {route.departure_time}")
             print(f"  预约座位: {booking.seats}")
             print(f"  总金额: {booking.total_amount}元")
             print(f"  状态: {booking.status.value}")
+            if booking.reject_reason:
+                print(f"  备注: {booking.reject_reason}")
+            if booking.completed_at:
+                print(f"  完成日期: {booking.completed_at}")
         
         input("\n按回车继续...")
     

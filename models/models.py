@@ -21,6 +21,8 @@ class BookingStatus(str, Enum):
     CONFIRMED = "已确认"
     REJECTED = "已拒绝"
     CANCELLED = "已取消"
+    NO_SHOW = "爽约"
+    COMPLETED = "已完成"
 
 
 class TripStatus(str, Enum):
@@ -69,6 +71,7 @@ class User:
     name: str
     phone: str
     role: UserRole
+    id_number: str = ""
     credit_score: float = 5.0
     vehicles: List[Vehicle] = field(default_factory=list)
     created_at: date = field(default_factory=date.today)
@@ -90,6 +93,7 @@ class User:
             "user_id": self.user_id,
             "name": self.name,
             "phone": self.phone,
+            "id_number": self.id_number,
             "role": self.role.value,
             "credit_score": self.credit_score,
             "vehicles": [v.to_dict() for v in self.vehicles],
@@ -103,6 +107,7 @@ class User:
             user_id=data["user_id"],
             name=data["name"],
             phone=data["phone"],
+            id_number=data.get("id_number", ""),
             role=UserRole(data["role"]),
             credit_score=data.get("credit_score", 5.0),
             vehicles=vehicles,
@@ -193,6 +198,7 @@ class Booking:
     total_amount: float
     status: BookingStatus = BookingStatus.PENDING
     reject_reason: str = ""
+    completed_at: Optional[date] = None
     created_at: date = field(default_factory=date.today)
     
     def __post_init__(self):
@@ -211,11 +217,13 @@ class Booking:
             "total_amount": self.total_amount,
             "status": self.status.value,
             "reject_reason": self.reject_reason,
+            "completed_at": self.completed_at.isoformat() if self.completed_at else None,
             "created_at": self.created_at.isoformat()
         }
     
     @classmethod
     def from_dict(cls, data: dict) -> "Booking":
+        completed_at = date.fromisoformat(data["completed_at"]) if data.get("completed_at") else None
         return cls(
             booking_id=data["booking_id"],
             passenger_id=data["passenger_id"],
@@ -224,6 +232,7 @@ class Booking:
             total_amount=data["total_amount"],
             status=BookingStatus(data["status"]),
             reject_reason=data.get("reject_reason", ""),
+            completed_at=completed_at,
             created_at=date.fromisoformat(data.get("created_at", date.today().isoformat()))
         )
 

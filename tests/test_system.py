@@ -84,6 +84,22 @@ class TestDatabase(unittest.TestCase):
         retrieved = self.db.get_user(user.user_id)
         self.assertEqual(retrieved.name, "新名字")
     
+    def test_save_and_get_user_with_id_number(self):
+        user = User(
+            user_id=generate_id("USR"),
+            name="测试用户",
+            phone="13800138000",
+            id_number="110101199001011234",
+            role=UserRole.PASSENGER
+        )
+        
+        self.assertTrue(self.db.save_user(user))
+        
+        retrieved = self.db.get_user_by_id_number("110101199001011234")
+        self.assertIsNotNone(retrieved)
+        self.assertEqual(retrieved.name, "测试用户")
+        self.assertEqual(retrieved.id_number, "110101199001011234")
+    
     def test_save_and_get_route(self):
         route = Route(
             route_id=generate_id("ROU"),
@@ -128,7 +144,7 @@ class TestUserService(unittest.TestCase):
             shutil.rmtree(TEST_DATA_DIR)
     
     def test_register_user(self):
-        user = self.user_service.register_user("张三", "13900139000", UserRole.DRIVER)
+        user = self.user_service.register_user("张三", "13900139000", id_number="", role=UserRole.DRIVER)
         
         self.assertIsNotNone(user)
         self.assertTrue(user.user_id.startswith("USR"))
@@ -136,15 +152,49 @@ class TestUserService(unittest.TestCase):
         self.assertEqual(user.role, UserRole.DRIVER)
         self.assertEqual(user.credit_score, 5.0)
     
+    def test_register_user_with_id_number(self):
+        user = self.user_service.register_user("张三", "13900139000", id_number="110101199001011234", role=UserRole.PASSENGER)
+        
+        self.assertIsNotNone(user)
+        self.assertEqual(user.id_number, "110101199001011234")
+        
+        # 测试身份证号唯一性检查
+        with self.assertRaises(ValueError):
+            self.user_service.register_user("李四", "13800138000", id_number="110101199001011234", role=UserRole.PASSENGER)
+    
+    def test_register_user_with_duplicate_phone(self):
+        self.user_service.register_user("张三", "13900139000", id_number="", role=UserRole.PASSENGER)
+        
+        with self.assertRaises(ValueError):
+            self.user_service.register_user("李四", "13900139000", id_number="", role=UserRole.PASSENGER)
+    
     def test_get_user_by_phone(self):
-        self.user_service.register_user("李四", "13700137000", UserRole.PASSENGER)
+        self.user_service.register_user("李四", "13700137000", id_number="", role=UserRole.PASSENGER)
         
         user = self.user_service.get_user_by_phone("13700137000")
         self.assertIsNotNone(user)
         self.assertEqual(user.name, "李四")
     
+    def test_get_user_by_id_number(self):
+        self.user_service.register_user("李四", "13700137000", id_number="110101199001015678", role=UserRole.PASSENGER)
+        
+        user = self.user_service.get_user_by_id_number("110101199001015678")
+        self.assertIsNotNone(user)
+        self.assertEqual(user.name, "李四")
+    
+    def test_verify_user_identity(self):
+        user = self.user_service.register_user("张三", "13900139000", id_number="110101199001011234", role=UserRole.PASSENGER)
+        
+        # 通过手机号验证
+        found_by_phone = self.user_service.verify_user_identity(phone="13900139000")
+        self.assertEqual(found_by_phone.user_id, user.user_id)
+        
+        # 通过身份证号验证
+        found_by_id = self.user_service.verify_user_identity(id_number="110101199001011234")
+        self.assertEqual(found_by_id.user_id, user.user_id)
+    
     def test_add_vehicle(self):
-        driver = self.user_service.register_user("王车主", "13600136000", UserRole.DRIVER)
+        driver = self.user_service.register_user("王车主", "13600136000", id_number="", role=UserRole.DRIVER)
         
         vehicle = Vehicle(
             vehicle_id=generate_id("VHC"),
@@ -180,7 +230,7 @@ class TestRouteService(unittest.TestCase):
         self.user_service = UserService(self.db)
         self.route_service = RouteService(self.db)
         
-        self.driver = self.user_service.register_user("测试车主", "13500135000", UserRole.DRIVER)
+        self.driver = self.user_service.register_user("测试车主", "13500135000", id_number="", role=UserRole.DRIVER)
         self.vehicle = Vehicle(
             vehicle_id=generate_id("VHC"),
             plate_number="京B67890",
@@ -274,8 +324,8 @@ class TestBookingService(unittest.TestCase):
         self.route_service = RouteService(self.db)
         self.booking_service = BookingService(self.db)
         
-        self.driver = self.user_service.register_user("测试车主", "13400134000", UserRole.DRIVER)
-        self.passenger = self.user_service.register_user("测试乘客", "13300133000", UserRole.PASSENGER)
+        self.driver = self.user_service.register_user("测试车主", "13400134000", id_number="", role=UserRole.DRIVER)
+        self.passenger = self.user_service.register_user("测试乘客", "13300133000", id_number="", role=UserRole.PASSENGER)
         
         self.vehicle = Vehicle(
             vehicle_id=generate_id("VHC"),
@@ -343,6 +393,89 @@ class TestBookingService(unittest.TestCase):
         updated_booking = self.booking_service.get_booking(booking.booking_id)
         self.assertEqual(updated_booking.status, BookingStatus.REJECTED)
         self.assertEqual(updated_booking.reject_reason, "座位已满")
+    
+    def test_mark_booking_completed(self):
+        booking = self.booking_service.create_booking(
+            passenger_id=self.passenger.user_id,
+            route_id=self.route.route_id,
+            seats=1
+        )
+        self.booking_service.confirm_booking(booking.booking_id)
+        
+        self.assertTrue(self.booking_service.mark_as_completed(booking.booking_id))
+        
+        updated_booking = self.booking_service.get_booking(booking.booking_id)
+        self.assertEqual(updated_booking.status, BookingStatus.COMPLETED)
+        self.assertIsNotNone(updated_booking.completed_at)
+    
+    def test_mark_booking_no_show(self):
+        booking = self.booking_service.create_booking(
+            passenger_id=self.passenger.user_id,
+            route_id=self.route.route_id,
+            seats=1
+        )
+        self.booking_service.confirm_booking(booking.booking_id)
+        
+        self.assertTrue(self.booking_service.mark_as_no_show(booking.booking_id, "乘客未按时上车"))
+        
+        updated_booking = self.booking_service.get_booking(booking.booking_id)
+        self.assertEqual(updated_booking.status, BookingStatus.NO_SHOW)
+        self.assertEqual(updated_booking.reject_reason, "乘客未按时上车")
+        self.assertIsNotNone(updated_booking.completed_at)
+    
+    def test_no_show_blocks_new_booking(self):
+        # 创建一个爽约记录
+        booking = self.booking_service.create_booking(
+            passenger_id=self.passenger.user_id,
+            route_id=self.route.route_id,
+            seats=1
+        )
+        self.booking_service.confirm_booking(booking.booking_id)
+        self.booking_service.mark_as_no_show(booking.booking_id)
+        
+        # 尝试创建新预约应该失败
+        with self.assertRaises(ValueError):
+            self.booking_service.create_booking(
+                passenger_id=self.passenger.user_id,
+                route_id=self.route.route_id,
+                seats=1
+            )
+    
+    def test_booking_status_summary(self):
+        # 创建几个不同状态的预约
+        booking1 = self.booking_service.create_booking(
+            passenger_id=self.passenger.user_id,
+            route_id=self.route.route_id,
+            seats=1
+        )
+        self.booking_service.confirm_booking(booking1.booking_id)
+        
+        # 创建第二个不同时间的路线
+        departure_date2 = date.today() + timedelta(days=4)
+        route2 = self.route_service.publish_route(
+            driver_id=self.driver.user_id,
+            vehicle_id=self.vehicle.vehicle_id,
+            start_location="成都",
+            end_location="绵阳",
+            departure_time=departure_date2,
+            available_seats=3,
+            price_per_seat=40.0,
+            total_distance=100.0,
+            estimated_duration=60
+        )
+        
+        booking2 = self.booking_service.create_booking(
+            passenger_id=self.passenger.user_id,
+            route_id=route2.route_id,
+            seats=1
+        )
+        
+        summary = self.booking_service.get_bookings_status_summary(self.passenger.user_id)
+        
+        self.assertIn('pending', summary)
+        self.assertIn('confirmed', summary)
+        self.assertIn('total', summary)
+        self.assertEqual(summary['total'], 2)
 
 
 class TestTripService(unittest.TestCase):
@@ -365,9 +498,9 @@ class TestTripService(unittest.TestCase):
         self.booking_service = BookingService(self.db)
         self.trip_service = TripService(self.db)
         
-        self.driver = self.user_service.register_user("测试车主", "13200132000", UserRole.DRIVER)
-        self.passenger1 = self.user_service.register_user("乘客1", "13100131000", UserRole.PASSENGER)
-        self.passenger2 = self.user_service.register_user("乘客2", "13000130000", UserRole.PASSENGER)
+        self.driver = self.user_service.register_user("测试车主", "13200132000", id_number="", role=UserRole.DRIVER)
+        self.passenger1 = self.user_service.register_user("乘客1", "13100131000", id_number="", role=UserRole.PASSENGER)
+        self.passenger2 = self.user_service.register_user("乘客2", "13000130000", id_number="", role=UserRole.PASSENGER)
         
         self.vehicle = Vehicle(
             vehicle_id=generate_id("VHC"),
@@ -463,8 +596,8 @@ class TestReviewService(unittest.TestCase):
         self.trip_service = TripService(self.db)
         self.review_service = ReviewService(self.db)
         
-        self.driver = self.user_service.register_user("测试车主", "12900129000", UserRole.DRIVER)
-        self.passenger = self.user_service.register_user("测试乘客", "12800128000", UserRole.PASSENGER)
+        self.driver = self.user_service.register_user("测试车主", "12900129000", id_number="", role=UserRole.DRIVER)
+        self.passenger = self.user_service.register_user("测试乘客", "12800128000", id_number="", role=UserRole.PASSENGER)
         
         self.vehicle = Vehicle(
             vehicle_id=generate_id("VHC"),
@@ -586,7 +719,7 @@ class TestMatchingService(unittest.TestCase):
         self.route_service = RouteService(self.db)
         self.matching_service = MatchingService(self.db)
         
-        self.driver = self.user_service.register_user("测试车主", "12700127000", UserRole.DRIVER)
+        self.driver = self.user_service.register_user("测试车主", "12700127000", id_number="", role=UserRole.DRIVER)
         
         self.vehicle = Vehicle(
             vehicle_id=generate_id("VHC"),

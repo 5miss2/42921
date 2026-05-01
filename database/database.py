@@ -63,6 +63,13 @@ class Database:
                 return User.from_dict(user_data)
         return None
     
+    def get_user_by_id_number(self, id_number: str) -> Optional[User]:
+        users = self._load_json(self.users_file)
+        for user_data in users:
+            if user_data.get("id_number") == id_number:
+                return User.from_dict(user_data)
+        return None
+    
     def get_all_users(self) -> List[User]:
         users_data = self._load_json(self.users_file)
         return [User.from_dict(data) for data in users_data]
@@ -122,6 +129,16 @@ class Database:
     def get_bookings_by_passenger(self, passenger_id: str) -> List[Booking]:
         bookings = self.get_all_bookings()
         return [b for b in bookings if b.passenger_id == passenger_id]
+    
+    def get_active_bookings_by_passenger(self, passenger_id: str) -> List[Booking]:
+        from models import BookingStatus
+        bookings = self.get_bookings_by_passenger(passenger_id)
+        return [b for b in bookings if b.status in [BookingStatus.PENDING, BookingStatus.CONFIRMED]]
+    
+    def get_no_show_bookings_by_passenger(self, passenger_id: str) -> List[Booking]:
+        from models import BookingStatus
+        bookings = self.get_bookings_by_passenger(passenger_id)
+        return [b for b in bookings if b.status == BookingStatus.NO_SHOW]
     
     def get_bookings_by_route(self, route_id: str) -> List[Booking]:
         bookings = self.get_all_bookings()
